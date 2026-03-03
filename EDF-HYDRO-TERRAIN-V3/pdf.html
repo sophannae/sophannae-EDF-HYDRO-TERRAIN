@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <link rel="stylesheet" href="./css/app.css"/>
+  <title>Export PDF</title>
+  <style>
+    body{background:#fff}
+    .page{max-width: 980px; margin: 0 auto; padding: 22px 16px;}
+    .hero{
+      border-radius: 22px;
+      padding: 18px 18px;
+      background: radial-gradient(900px 300px at 10% 0%, rgba(10,132,255,.25), transparent 60%),
+                  radial-gradient(900px 300px at 90% 0%, rgba(52,199,89,.20), transparent 60%),
+                  linear-gradient(180deg, #0B1220, #111B34);
+      color: #fff;
+      border: 1px solid rgba(255,255,255,.10);
+      box-shadow: 0 18px 50px rgba(0,0,0,.20);
+    }
+    .hero .muted{color: rgba(255,255,255,.75)}
+    .hero h1{margin:0;font-size:20px}
+    .hero .row{justify-content:space-between; align-items:center}
+    .hero img{width:48px;height:48px;border-radius:14px; box-shadow: 0 10px 30px rgba(0,0,0,.35)}
+    .pdfBtn{display:none}
+    @media print{
+      .noPrint{display:none !important}
+      .page{max-width: none}
+      a{color:inherit; text-decoration:none}
+    }
+    .minimap{background: linear-gradient(180deg, rgba(255,255,255,.06), rgba(255,255,255,.02)); border-color: rgba(255,255,255,.12)}
+  </style>
+</head>
+<body>
+  <div class="page">
+    <div class="noPrint" style="margin-bottom:12px;">
+      <div class="card panel" style="box-shadow:none;">
+        <div style="font-weight:800;">Export prêt.</div>
+        <div class="muted" style="margin-top:6px;">
+          iPhone : Partager → Imprimer → zoom avec 2 doigts → Partager → Enregistrer en PDF.
+        </div>
+      </div>
+    </div>
+
+    <div id="hero" class="hero">
+      <div class="row">
+        <div>
+          <h1 id="title">Export</h1>
+          <div id="subtitle" class="muted" style="margin-top:6px;"></div>
+        </div>
+        <img src="./assets/icons/icon-192.png" alt="icon"/>
+      </div>
+      <div style="height:14px"></div>
+      <div class="minimap">
+        <svg id="map" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg"></svg>
+      </div>
+      <div id="kpi" class="kpi" style="margin-top:12px;"></div>
+    </div>
+
+    <div style="height:14px"></div>
+    <div id="content"></div>
+  </div>
+
+<script type="module">
+  import {loadJSON, wazeLink, gmapsLink, appleMapsLink, fmtCoord} from './js/data.js';
+  import {optimizeOrder, computeLegs} from './js/route.js';
+  import {drawMiniMap, el} from './js/ui.js';
+
+  const params = new URLSearchParams(location.search);
+  const type = params.get('type') || 'tour';
+
+  const sitesJ = await loadJSON('./data/sites.json');
+  const contactsJ = await loadJSON('./data/contacts.json');
+  const SITES = sitesJ.sites || [];
+  const CONTACTS = contactsJ.contacts || [];
+
+  const titleEl=document.getElementById('title');
+  const subEl=document.getElementById('subtitle');
+  const kpiEl=document.getElementById('kpi');
+  const mapEl=document.getElementById('map');
+  const content=document.getElementById('content');
+
+  function findContactsForGU(gu){
+    const g=(gu||'').toLowerCase();
+    return CONTACTS.filter(c=>(c.gu||'').toLowerCase()===g);
+  }
+
+  function phoneToTel(value){
+    const digits = (value||'').toString().replace(/[^0-9+]/g,'');
+    if(!digits) return null;
+    return digits.startsWith('+')?digits:`+33${digits.replace(/^0/,'')}`;
+  }
+
+  function contactBlock(gu){
+    const cands=findContactsForGU(gu).slice(0,8);
+    if(!cands.length) return el('div',{class:'muted'},'Aucun contact GU trouvé.');
+    const rows=cands.map(c=>{
+      const first=(c.phones||[]).find(p=>p.value && /\d/.test(p.value));
+      const tel=first?phoneToTel(first.value):null;
+      return el('div',{class:'card panel', style:'box-shadow:none; border-radius:16px; margin-bottom:10px;'},[
+        el('div',{},[
+          el('div',{style:'font-weight:800;'}, c.full_name || '—'),
+          el('div',{class:'muted', style:'margin-top:4px;'}, `${c.site||''} ${c.sda?('• SDA '+c.sda):''}`)
+        ]),
+        el('div',{class:'actions', style:'margin-top:10px; justify-content:flex-start;'},[
+          tel ? el('a',{class:'btn green', href:`tel:${tel}`},'Appeler') : el('span',{class:'muted'},'—'),
+          first ? el('span',{class:'badge'}, first.value) : el('span',{class:'muted'},'')
+        ])
+      ]);
+    });
+    return el('div',{}, rows);
+  }
+
+  function siteLine(s, idx, km){
+    const lat=s.lat, lon=s.lon;
+    const w=wazeLink(lat,lon);
+    const g=gmapsLink(lat,lon);
+    const a=appleMapsLink(lat,lon);
+    return el('div',{class:'card panel', style:'box-shadow:none; border-radius:16px; margin-bottom:10px;'},[
+      el('div',{},[
+        el('div',{style:'font-weight:900;'}, `${idx}. ${s.name}`),
+        el('div',{class:'muted', style:'margin-top:4px;'}, `${s.vallee} • ${s.gu} • ${s.antenne} • ${s.type}`),
+        el('div',{class:'muted', style:'margin-top:2px;'}, `${s.address ? s.address.replace(/\n/g,' • ') : ''}`),
+        el('div',{class:'muted', style:'margin-top:2px; font-family: var(--mono);'}, `GPS: ${fmtCoord(lat,lon)} ${km!=null?(' • +'+km.toFixed(1)+' km'):''}`)
+      ]),
+      el('div',{class:'actions', style:'margin-top:10px; justify-content:flex-start;'},[
+        w ? el('a',{class:'btn', href:w},'Waze') : null,
+        g ? el('a',{class:'btn', href:g},'Google') : null,
+        a ? el('a',{class:'btn secondary', href:a},'Apple Plans') : null
+      ])
+    ]);
+  }
+
+  if(type==='gu'){
+    const gu = params.get('gu') || '';
+    const sites = SITES.filter(s=>s.gu===gu);
+    titleEl.textContent = `PDF GU — ${gu}`;
+    subEl.textContent = `${sites.length} site(s) • liens cliquables Waze/Google + appels contacts GU`;
+
+    drawMiniMap(mapEl, sites.filter(s=>s.lat!=null).slice(0,20).map((s,i)=>({lat:s.lat,lon:s.lon,label:String(i+1)})), null);
+    kpiEl.appendChild(el('span',{class:'pill'}, `Sites: ${sites.length}`));
+    kpiEl.appendChild(el('span',{class:'pill'}, `GU: ${gu}`));
+
+    content.appendChild(el('div',{class:'card panel', style:'box-shadow:none; margin-bottom:12px;'},[
+      el('div',{style:'font-weight:900;'},'Contacts GU'),
+      el('div',{class:'muted', style:'margin-top:6px;'},'Clique pour appeler directement depuis le PDF (selon lecteur PDF).')
+    ]));
+    content.appendChild(contactBlock(gu));
+
+    content.appendChild(el('div',{class:'card panel', style:'box-shadow:none; margin: 14px 0 10px;'},[
+      el('div',{style:'font-weight:900;'},'Sites'),
+      el('div',{class:'muted', style:'margin-top:6px;'},'Liens de navigation cliquables.')
+    ]));
+    sites.forEach((s,i)=>content.appendChild(siteLine(s, i+1, null)));
+  }
+
+  if(type==='tour'){
+    const ids = (params.get('ids')||'').split(',').filter(Boolean);
+    const startName = params.get('start') || '';
+    const starts = {
+      'Aurillac': {lat:44.9268, lon:2.4442},
+      'Lyon': {lat:45.7640, lon:4.8357},
+      'Le Puy-en-Velay': {lat:45.0430, lon:3.8850},
+    };
+    const start = starts[startName] || null;
+
+    const selected = SITES.filter(s=>ids.includes(s.id)).filter(s=>s.lat!=null && s.lon!=null);
+    const ordered = optimizeOrder(selected, start);
+    const {legs, totalKm} = computeLegs(ordered, start);
+
+    titleEl.textContent = `PDF Tournée`;
+    subEl.textContent = `${ordered.length} étape(s) • Départ: ${startName||'—'} • Distance ≈ ${totalKm.toFixed(1)} km`;
+
+    drawMiniMap(mapEl, ordered.map((s,i)=>({lat:s.lat,lon:s.lon,label:String(i+1)})), start);
+
+    kpiEl.appendChild(el('span',{class:'pill'}, `Étapes: ${ordered.length}`));
+    kpiEl.appendChild(el('span',{class:'pill'}, `Distance (≈): ${totalKm.toFixed(1)} km`));
+    if(startName) kpiEl.appendChild(el('span',{class:'pill'}, `Départ: ${startName}`));
+
+    ordered.forEach((s,i)=>content.appendChild(siteLine(s, i+1, legs[i].km)));
+  }
+</script>
+</body>
+</html>
